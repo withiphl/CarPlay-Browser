@@ -1,0 +1,1478 @@
+<!DOCTYPE html>
+<html lang="th" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CarPlay Web" />
+  <meta name="theme-color" content="#000000" />
+  <title>CarPlay Browser — iPhone GPS to iPad</title>
+
+  <!-- Google Fonts: Prompt (รองรับภาษาไทยสวยงาม อ่านง่ายขณะขับรถ) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Prompt', 'Inter', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            carplay: {
+              bg: '#0a0a0c',
+              dock: '#141418',
+              card: '#1c1c22',
+              border: '#2c2c35',
+              blue: '#0a84ff',
+              green: '#30d158',
+              orange: '#ff9f0a',
+              red: '#ff453a',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Leaflet Map CSS & JS (ฟรี 100%) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- PeerJS (WebRTC ส่งพิกัดเรียลไทม์ฟรี) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+  <!-- QRCode.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0a0a0c;
+      color: #ffffff;
+      font-family: 'Prompt', sans-serif;
+      user-select: none;
+    }
+
+    /* Safe Area สำหรับ iPhone/iPad เต็มจอ */
+    .safe-area {
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+    }
+
+    /* Glassmorphism สไตล์ Apple CarPlay */
+    .glass-panel {
+      background: rgba(28, 28, 34, 0.82);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    /* ปรับแต่ง Leaflet Map */
+    .leaflet-container {
+      background: #0d0d10;
+      font-family: 'Prompt', sans-serif;
+    }
+    .leaflet-control-attribution {
+      background: rgba(0, 0, 0, 0.5) !important;
+      color: rgba(255, 255, 255, 0.4) !important;
+      font-size: 9px !important;
+    }
+    .leaflet-control-attribution a {
+      color: rgba(255, 255, 255, 0.5) !important;
+    }
+
+    /* หมุดลูกศรรถหมุนได้อย่างนุ่มนวล */
+    .car-arrow-wrapper {
+      transition: transform 0.35s ease-out;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Scrollbar แบบซ่อน */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Animation จุดสถานะ */
+    @keyframes pulse-soft {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .animate-pulse-soft {
+      animation: pulse-soft 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+  </style>
+</head>
+<body class="bg-carplay-bg text-white">
+
+  <!-- Toast Notification (แทน alert) -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] flex flex-col gap-2 pointer-events-none w-[90%] max-w-md items-center"></div>
+
+  <!-- ===================================================================== -->
+  <!-- 1. หน้าเลือกโหมด (MODE SELECTION SCREEN)                                -->
+  <!-- ===================================================================== -->
+  <section id="screen-select" class="safe-area w-full h-full flex flex-col items-center justify-center p-6 overflow-y-auto">
+    <div class="max-w-3xl w-full flex flex-col items-center">
+      <!-- โลโก้และชื่อแอป -->
+      <div class="flex items-center gap-3 mb-3">
+        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/30">
+          <svg class="w-7 h-7 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">CarPlay Browser</h1>
+          <p class="text-xs sm:text-sm text-zinc-400">ส่งพิกัด GPS จาก iPhone ไปแสดงผลบน iPad Wi-Fi ฟรี 100%</p>
+        </div>
+      </div>
+
+      <!-- การ์ดเลือก 2 โหมด -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5 w-full mt-6">
+        <!-- ปุ่มโหมด iPad -->
+        <button onclick="enterIpadMode()" class="group text-left p-6 rounded-3xl bg-carplay-card border border-carplay-border hover:border-blue-500/70 hover:bg-zinc-800/80 active:scale-[0.98] transition-all shadow-xl flex flex-col justify-between min-h-[210px]">
+          <div class="flex items-start justify-between">
+            <div class="w-14 h-14 rounded-2xl bg-blue-500/15 text-blue-400 flex items-center justify-center group-hover:bg-blue-500 group-hover:text-white transition-colors">
+              <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <rect x="2" y="4" width="20" height="16" rx="3" />
+                <path d="M6 8v8M10 12h8" stroke-linecap="round" />
+              </svg>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-medium bg-blue-500/20 text-blue-300">หน้าจอในรถ</span>
+          </div>
+          <div class="mt-5">
+            <h2 class="text-xl font-bold text-white mb-1">โหมดจอ iPad (CarPlay)</h2>
+            <p class="text-sm text-zinc-400 leading-relaxed">
+              แสดงแผนที่นำทาง, ความเร็ว, เข็มทิศ และค้นหาจุดหมาย พร้อมสร้าง QR Code ให้ iPhone สแกนเชื่อมต่อ
+            </p>
+          </div>
+        </button>
+
+        <!-- ปุ่มโหมด iPhone -->
+        <button onclick="enterIphoneMode()" class="group text-left p-6 rounded-3xl bg-carplay-card border border-carplay-border hover:border-emerald-500/70 hover:bg-zinc-800/80 active:scale-[0.98] transition-all shadow-xl flex flex-col justify-between min-h-[210px]">
+          <div class="flex items-start justify-between">
+            <div class="w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center group-hover:bg-emerald-500 group-hover:text-white transition-colors">
+              <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <rect x="6" y="2" width="12" height="20" rx="3" />
+                <circle cx="12" cy="18" r="1" fill="currentColor" />
+                <path d="M12 7v4m0 0l2-2m-2 2l-2-2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-300">ตัวส่งสัญญาณ</span>
+          </div>
+          <div class="mt-5">
+            <h2 class="text-xl font-bold text-white mb-1">โหมด iPhone (ตัวส่ง GPS)</h2>
+            <p class="text-sm text-zinc-400 leading-relaxed">
+              ดึงพิกัดดาวเทียมจาก iPhone ส่งให้ iPad แบบเรียลไทม์ พร้อมโหมดจอดำประหยัดแบต OLED
+            </p>
+          </div>
+        </button>
+      </div>
+
+      <!-- คำแนะนำสั้นๆ -->
+      <div class="mt-6 w-full p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 text-xs sm:text-sm text-zinc-400 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+        <span>💡 <b>เคล็ดลับ:</b> กดปุ่มแชร์ใน Safari แล้วเลือก <b>"เพิ่มไปยังหน้าจอโฮม"</b> เพื่อเปิดเต็มจอเหมือนแอปจริง</span>
+        <span class="text-zinc-500 shrink-0">PeerJS • Leaflet • OSRM</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 2. โหมดจอ iPad (CARPLAY DASHBOARD UI)                                  -->
+  <!-- ===================================================================== -->
+  <section id="screen-ipad" class="hidden safe-area w-full h-full flex flex-col-reverse md:flex-row bg-carplay-bg overflow-hidden">
+
+    <!-- แถบ Dock สไตล์ Apple CarPlay (ซ้ายบนจอแนวนอน / ล่างบนจอมือถือแนวตั้ง) -->
+    <aside class="w-full md:w-[88px] h-[72px] md:h-full bg-carplay-dock border-t md:border-t-0 md:border-r border-carplay-border flex flex-row md:flex-col items-center justify-between px-3 md:px-0 py-2 md:py-5 shrink-0 z-30">
+      <!-- นาฬิกา & สถานะ -->
+      <div class="flex md:flex-col items-center gap-2 md:gap-1.5">
+        <div id="ipad-clock" class="text-lg md:text-xl font-bold tracking-tight leading-none">12:00</div>
+        <div class="flex items-center gap-1.5 bg-zinc-900 px-2 py-1 rounded-full border border-zinc-800" title="สถานะการเชื่อมต่อ GPS">
+          <span id="ipad-status-dot" class="w-2.5 h-2.5 rounded-full bg-red-500"></span>
+          <span id="ipad-status-text" class="text-[10px] font-medium text-zinc-300 hidden sm:inline md:hidden lg:inline">รอเชื่อม</span>
+        </div>
+      </div>
+
+      <!-- ปุ่มสลับหน้าหลัก -->
+      <nav class="flex flex-row md:flex-col items-center gap-2 md:gap-3">
+        <!-- Split View -->
+        <button id="dock-btn-split" onclick="setIpadView('split')" class="dock-btn w-12 h-12 md:w-14 md:h-14 rounded-2xl flex flex-col items-center justify-center transition-all bg-blue-600 text-white shadow-lg shadow-blue-600/30" title="Split Dashboard">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <path d="M14 4v16" />
+          </svg>
+        </button>
+
+        <!-- Full Map -->
+        <button id="dock-btn-map" onclick="setIpadView('map')" class="dock-btn w-12 h-12 md:w-14 md:h-14 rounded-2xl flex flex-col items-center justify-center transition-all bg-zinc-800/80 text-zinc-400 hover:text-white" title="แผนที่เต็มจอ">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+          </svg>
+        </button>
+
+        <!-- ค้นหาจุดหมาย -->
+        <button id="dock-btn-search" onclick="setIpadView('search')" class="dock-btn w-12 h-12 md:w-14 md:h-14 rounded-2xl flex flex-col items-center justify-center transition-all bg-zinc-800/80 text-zinc-400 hover:text-white" title="ค้นหาสถานที่">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="11" cy="11" r="7" />
+            <path stroke-linecap="round" d="M20 20l-3.5-3.5" />
+          </svg>
+        </button>
+
+        <!-- ตั้งค่าเชื่อมต่อ QR -->
+        <button id="dock-btn-connect" onclick="setIpadView('connect')" class="dock-btn w-12 h-12 md:w-14 md:h-14 rounded-2xl flex flex-col items-center justify-center transition-all bg-zinc-800/80 text-zinc-400 hover:text-white relative" title="เชื่อมต่อ iPhone">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+          </svg>
+        </button>
+      </nav>
+
+      <!-- ปุ่มกลับหน้าเลือกโหมด -->
+      <button onclick="backToSelect()" class="w-11 h-11 md:w-12 md:h-12 rounded-2xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition-colors" title="กลับหน้าแรก">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+        </svg>
+      </button>
+    </aside>
+
+    <!-- พื้นที่หลักฝั่งขวาของ Dock -->
+    <main class="flex-1 relative flex flex-col md:flex-row h-full overflow-hidden">
+
+      <!-- พื้นที่แผนที่ (Leaflet) -->
+      <div id="map-wrapper" class="relative flex-1 h-full w-full transition-all duration-300">
+        <div id="map" class="w-full h-full z-0"></div>
+
+        <!-- แบนเนอร์คำสั่งเลี้ยวถัดไป (แสดงเมื่อกำลังนำทาง) -->
+        <div id="nav-banner" class="hidden absolute top-4 left-4 right-4 md:right-20 z-20 glass-panel rounded-2xl p-4 shadow-2xl border-l-4 border-l-emerald-500 flex items-center gap-4">
+          <div id="nav-banner-icon" class="w-12 h-12 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 text-2xl font-bold">
+            ↑
+          </div>
+          <div class="flex-1 min-w-0">
+            <div id="nav-banner-dist" class="text-xs font-semibold text-emerald-400 uppercase tracking-wide">อีก 250 ม.</div>
+            <div id="nav-banner-text" class="text-base sm:text-lg font-bold text-white truncate">ตรงไปตามถนนสุขุมวิท</div>
+          </div>
+        </div>
+
+        <!-- ปุ่มควบคุมแผนที่ลอยด้านขวา (กดง่ายขณะขับรถ) -->
+        <div class="absolute right-4 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-2.5">
+          <!-- ซูมเข้า -->
+          <button onclick="mapZoomIn()" class="w-12 h-12 rounded-2xl glass-panel hover:bg-zinc-700/80 active:scale-95 flex items-center justify-center text-white text-2xl font-bold shadow-lg">+</button>
+          <!-- ซูมออก -->
+          <button onclick="mapZoomOut()" class="w-12 h-12 rounded-2xl glass-panel hover:bg-zinc-700/80 active:scale-95 flex items-center justify-center text-white text-2xl font-bold shadow-lg">−</button>
+          <!-- ล็อกกลางจอ (Auto-Center) -->
+          <button id="btn-autocenter" onclick="toggleAutoCenter()" class="w-12 h-12 rounded-2xl bg-blue-600 text-white active:scale-95 flex items-center justify-center shadow-lg shadow-blue-600/30" title="ล็อกตำแหน่งรถกลางจอ">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="3" />
+              <path stroke-linecap="round" d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+            </svg>
+          </button>
+          <!-- สลับธีมแผนที่ (มืด/สว่าง) -->
+          <button id="btn-map-theme" onclick="toggleMapTheme()" class="w-12 h-12 rounded-2xl glass-panel hover:bg-zinc-700/80 active:scale-95 flex items-center justify-center text-amber-300 shadow-lg" title="สลับโหมดแผนที่ มืด/สว่าง">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+            </svg>
+          </button>
+          <!-- เปิด/ปิดเสียงนำทาง -->
+          <button id="btn-voice" onclick="toggleVoice()" class="w-12 h-12 rounded-2xl glass-panel hover:bg-zinc-700/80 active:scale-95 flex items-center justify-center text-emerald-400 shadow-lg" title="เปิด/ปิดเสียงนำทาง">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- ป้ายโหมด Demo (แสดงเฉพาะตอนเปิด Demo) -->
+        <div id="demo-badge" class="hidden absolute bottom-4 left-4 z-20 px-3.5 py-2 rounded-xl bg-amber-500/90 text-black font-bold text-xs flex items-center gap-2 shadow-lg">
+          <span class="w-2 h-2 rounded-full bg-black animate-ping"></span>
+          <span>กำลังจำลองการขับขี่ (Demo Mode)</span>
+          <button onclick="toggleDemoMode()" class="ml-1 underline">หยุด</button>
+        </div>
+      </div>
+
+      <!-- แผง Dashboard ด้านขวา (โหมด Split View) -->
+      <div id="ipad-dashboard-panel" class="w-full md:w-[340px] lg:w-[380px] h-[42%] md:h-full bg-carplay-bg border-t md:border-t-0 md:border-l border-carplay-border p-4 flex flex-col gap-3.5 overflow-y-auto no-scrollbar shrink-0 z-10">
+
+        <!-- การ์ดความเร็ว (Speedometer) -->
+        <div class="rounded-3xl bg-carplay-card border border-carplay-border p-5 flex items-center justify-between relative overflow-hidden">
+          <div>
+            <div class="text-xs font-medium text-zinc-400 uppercase tracking-wider">ความเร็วปัจจุบัน</div>
+            <div class="flex items-baseline gap-2 mt-1">
+              <span id="dash-speed" class="text-5xl lg:text-6xl font-bold tracking-tighter text-white">0</span>
+              <span class="text-base font-medium text-zinc-400">km/h</span>
+            </div>
+          </div>
+          <!-- เข็มทิศย่อย -->
+          <div class="flex flex-col items-center justify-center w-20 h-20 rounded-2xl bg-zinc-900/90 border border-zinc-800">
+            <div id="dash-compass-arrow" class="text-blue-400 transition-transform duration-300">
+              <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z" />
+              </svg>
+            </div>
+            <span id="dash-heading-text" class="text-[11px] font-semibold text-zinc-400 mt-1">N 0°</span>
+          </div>
+        </div>
+
+        <!-- การ์ดสถานะการนำทาง (แสดงเมื่อกำลังนำทาง) -->
+        <div id="dash-nav-card" class="hidden rounded-3xl bg-gradient-to-br from-emerald-950/80 to-carplay-card border border-emerald-500/30 p-5 flex flex-col gap-3">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-emerald-400">กำลังนำทางไปยัง</div>
+              <div id="dash-nav-dest" class="text-base font-bold text-white truncate mt-0.5">-</div>
+            </div>
+            <button onclick="cancelNavigation()" class="px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-400 text-xs font-semibold shrink-0">ยกเลิก</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
+            <div>
+              <div class="text-[11px] text-zinc-400">ระยะทางที่เหลือ</div>
+              <div id="dash-nav-dist" class="text-xl font-bold text-white">-- กม.</div>
+            </div>
+            <div>
+              <div class="text-[11px] text-zinc-400">เวลาโดยประมาณ</div>
+              <div id="dash-nav-eta" class="text-xl font-bold text-emerald-400">-- นาที</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- การ์ดข้อมูลทริป (Trip Info) -->
+        <div class="rounded-3xl bg-carplay-card border border-carplay-border p-4 grid grid-cols-2 gap-3">
+          <div class="bg-zinc-900/70 rounded-2xl p-3.5 border border-zinc-800/80">
+            <div class="text-[11px] text-zinc-400">ระยะทางทริป</div>
+            <div class="text-xl font-bold text-white mt-0.5"><span id="dash-trip-km">0.0</span> <span class="text-xs font-normal text-zinc-400">กม.</span></div>
+          </div>
+          <div class="bg-zinc-900/70 rounded-2xl p-3.5 border border-zinc-800/80">
+            <div class="text-[11px] text-zinc-400">เวลาเดินทาง</div>
+            <div id="dash-trip-time" class="text-xl font-bold text-white mt-0.5">00:00</div>
+          </div>
+        </div>
+
+        <!-- ปุ่มลัดใช้งานด่วน -->
+        <div class="grid grid-cols-2 gap-3 mt-auto">
+          <button onclick="setIpadView('search')" class="p-4 rounded-2xl bg-blue-600 hover:bg-blue-500 active:scale-95 transition-all font-semibold text-sm flex flex-col items-center justify-center gap-1.5 shadow-lg shadow-blue-600/20">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7" />
+              <path stroke-linecap="round" d="M20 20l-3.5-3.5" />
+            </svg>
+            <span>ค้นหาจุดหมาย</span>
+          </button>
+
+          <button id="btn-demo-mode" onclick="toggleDemoMode()" class="p-4 rounded-2xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 transition-all font-semibold text-sm text-amber-400 flex flex-col items-center justify-center gap-1.5 border border-zinc-700">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span id="btn-demo-text">ทดสอบขับขี่ (Demo)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- แผงค้นหาสถานที่ (Search Overlay) -->
+      <div id="ipad-search-panel" class="hidden absolute inset-0 z-30 bg-carplay-bg/95 backdrop-blur-xl p-5 md:p-8 flex flex-col overflow-y-auto">
+        <div class="max-w-2xl w-full mx-auto flex flex-col gap-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-2xl font-bold">ค้นหาจุดหมาย (ฟรี • OpenStreetMap)</h2>
+            <button onclick="setIpadView('split')" class="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-sm font-medium">ปิด</button>
+          </div>
+
+          <form onsubmit="handleSearchSubmit(event)" class="flex gap-2">
+            <input id="search-input" type="text" placeholder="พิมพ์ชื่อสถานที่ เช่น สยามพารากอน, สนามบินสุวรรณภูมิ..." class="flex-1 px-5 py-4 rounded-2xl bg-zinc-900 border border-zinc-700 focus:border-blue-500 focus:outline-none text-base text-white placeholder-zinc-500" />
+            <button type="submit" class="px-6 py-4 rounded-2xl bg-blue-600 hover:bg-blue-500 active:scale-95 font-bold text-white shrink-0">ค้นหา</button>
+          </form>
+
+          <!-- สถานที่แนะนำกดง่าย -->
+          <div class="flex flex-wrap gap-2">
+            <button onclick="quickSearch('สยามพารากอน กรุงเทพ')" class="px-3.5 py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-xs font-medium text-zinc-300">📍 สยามพารากอน</button>
+            <button onclick="quickSearch('เซ็นทรัลเวิลด์ กรุงเทพ')" class="px-3.5 py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-xs font-medium text-zinc-300">📍 เซ็นทรัลเวิลด์</button>
+            <button onclick="quickSearch('ท่าอากาศยานสุวรรณภูมิ')" class="px-3.5 py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-xs font-medium text-zinc-300">✈️ สนามบินสุวรรณภูมิ</button>
+            <button onclick="quickSearch('ไอคอนสยาม กรุงเทพ')" class="px-3.5 py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-xs font-medium text-zinc-300">📍 ไอคอนสยาม</button>
+          </div>
+
+          <!-- ผลลัพธ์การค้นหา -->
+          <div id="search-results" class="flex flex-col gap-2.5 mt-2">
+            <div class="text-sm text-zinc-500 text-center py-8">พิมพ์ชื่อสถานที่แล้วกดค้นหาเพื่อเริ่มนำทาง</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- แผงเชื่อมต่อ iPhone (Connect QR Overlay) -->
+      <div id="ipad-connect-panel" class="hidden absolute inset-0 z-30 bg-carplay-bg/95 backdrop-blur-xl p-5 md:p-8 flex flex-col items-center justify-center overflow-y-auto">
+        <div class="max-w-lg w-full rounded-3xl bg-carplay-card border border-carplay-border p-6 md:p-8 flex flex-col items-center text-center shadow-2xl">
+          <div class="w-full flex items-center justify-between mb-4">
+            <h2 class="text-xl font-bold">เชื่อมต่อ GPS จาก iPhone</h2>
+            <button onclick="setIpadView('split')" class="px-3.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium">ปิด</button>
+          </div>
+
+          <p class="text-sm text-zinc-400 mb-5">ใช้กล้อง iPhone สแกน QR Code ด้านล่าง หรือเปิดเว็บนี้บน iPhone แล้วกรอกรหัสห้อง 4 หลัก</p>
+
+          <!-- QR Code Container -->
+          <div class="p-4 bg-white rounded-2xl shadow-lg mb-5">
+            <div id="ipad-qrcode" class="w-[180px] h-[180px] flex items-center justify-center"></div>
+          </div>
+
+          <!-- รหัสห้อง 4 หลัก -->
+          <div class="text-xs text-zinc-400 uppercase tracking-wider">รหัสห้อง (Room Code)</div>
+          <div id="ipad-room-code" class="text-5xl font-bold tracking-[0.2em] text-blue-400 my-1 font-mono">----</div>
+
+          <!-- สถานะ PeerJS -->
+          <div id="ipad-peer-status" class="mt-2 px-4 py-1.5 rounded-full bg-zinc-900 border border-zinc-800 text-xs text-zinc-300">
+            กำลังสร้างห้องเชื่อมต่อ...
+          </div>
+
+          <!-- ปุ่มคัดลอกลิงก์ & สุ่มรหัสใหม่ -->
+          <div class="grid grid-cols-2 gap-3 w-full mt-6">
+            <button onclick="copyConnectLink()" class="py-3.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-500 active:scale-95 font-semibold text-sm text-white">คัดลอกลิงก์</button>
+            <button onclick="regenerateRoom()" class="py-3.5 px-4 rounded-2xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 font-semibold text-sm text-zinc-200">สุ่มรหัสใหม่</button>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 3. โหมด iPhone (GPS SENDER + โหมดจอดำประหยัดแบต OLED)                  -->
+  <!-- ===================================================================== -->
+  <section id="screen-iphone" class="hidden safe-area w-full h-full flex flex-col bg-carplay-bg overflow-y-auto p-5">
+    <div class="max-w-md w-full mx-auto flex flex-col gap-4 pb-8">
+
+      <!-- Header -->
+      <div class="flex items-center justify-between pt-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-lg font-bold leading-tight">ตัวส่งพิกัด GPS</h1>
+            <p class="text-xs text-zinc-400">iPhone Sender Mode</p>
+          </div>
+        </div>
+        <button onclick="backToSelect()" class="px-3.5 py-2 rounded-xl bg-zinc-800 text-xs font-medium text-zinc-300">กลับหน้าแรก</button>
+      </div>
+
+      <!-- แจ้งเตือนหากไม่ได้เปิดผ่าน HTTPS -->
+      <div id="https-warning" class="hidden p-3.5 rounded-2xl bg-red-500/15 border border-red-500/40 text-xs text-red-300 leading-relaxed">
+        ⚠️ <b>คำเตือน:</b> เบราว์เซอร์ iOS จะอนุญาตให้ดึงพิกัด GPS เฉพาะเมื่อเปิดเว็บผ่าน <b>HTTPS</b> เท่านั้น (เช่น บน GitHub Pages)
+      </div>
+
+      <!-- กล่องเชื่อมต่อรหัสห้อง 4 หลัก -->
+      <div class="rounded-3xl bg-carplay-card border border-carplay-border p-5 flex flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <label for="iphone-room-input" class="text-sm font-medium text-zinc-300">รหัสห้อง 4 หลักจาก iPad</label>
+          <span id="iphone-conn-badge" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400">ยังไม่เชื่อมต่อ</span>
+        </div>
+
+        <div class="flex gap-2.5">
+          <input id="iphone-room-input" type="tel" maxlength="4" placeholder="1234" class="flex-1 px-4 py-3.5 rounded-2xl bg-zinc-900 border border-zinc-700 focus:border-emerald-500 focus:outline-none text-2xl font-bold tracking-[0.25em] text-center font-mono text-white" />
+          <button id="iphone-connect-btn" onclick="connectToIpad()" class="px-6 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 font-bold text-white shrink-0 transition-all">เชื่อมต่อ</button>
+        </div>
+
+        <button id="iphone-reconnect-btn" onclick="connectToIpad()" class="hidden w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-amber-400">
+          🔄 เชื่อมต่อใหม่ (Reconnect)
+        </button>
+      </div>
+
+      <!-- ข้อมูล GPS แบบเรียลไทม์ -->
+      <div class="rounded-3xl bg-carplay-card border border-carplay-border p-5 grid grid-cols-2 gap-3">
+        <div class="bg-zinc-900/80 rounded-2xl p-3.5 border border-zinc-800">
+          <div class="text-[11px] text-zinc-400">ความเร็ว</div>
+          <div class="text-2xl font-bold text-white mt-0.5"><span id="sender-speed">0</span> <span class="text-xs font-normal text-zinc-400">km/h</span></div>
+        </div>
+        <div class="bg-zinc-900/80 rounded-2xl p-3.5 border border-zinc-800">
+          <div class="text-[11px] text-zinc-400">ความแม่นยำ GPS</div>
+          <div class="text-2xl font-bold text-emerald-400 mt-0.5">±<span id="sender-acc">--</span> <span class="text-xs font-normal text-zinc-400">ม.</span></div>
+        </div>
+        <div class="col-span-2 bg-zinc-900/80 rounded-2xl p-3.5 border border-zinc-800 flex items-center justify-between">
+          <div>
+            <div class="text-[11px] text-zinc-400">พิกัดปัจจุบัน (Lat, Lng)</div>
+            <div id="sender-coords" class="text-sm font-mono font-semibold text-zinc-200 mt-0.5">รอสัญญาณดาวเทียม...</div>
+          </div>
+          <div class="text-right">
+            <div class="text-[11px] text-zinc-400">ส่งแล้ว</div>
+            <div id="sender-packets" class="text-sm font-mono font-bold text-blue-400 mt-0.5">0</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- สถานะ Wake Lock -->
+      <div class="px-4 py-3 rounded-2xl bg-zinc-900/70 border border-zinc-800 flex items-center justify-between text-xs text-zinc-400">
+        <span>ป้องกันหน้าจอดับอัตโนมัติ (Wake Lock)</span>
+        <span id="wakelock-status" class="font-semibold text-zinc-500">ยังไม่ทำงาน</span>
+      </div>
+
+      <!-- ปุ่มใหญ่: โหมดจอดำประหยัดแบต OLED -->
+      <button onclick="enterBlackoutMode()" class="w-full py-5 px-6 rounded-3xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] border-2 border-zinc-700 hover:border-emerald-500/60 transition-all flex flex-col items-center justify-center gap-1.5 shadow-xl mt-2">
+        <span class="text-lg font-bold text-white">🌙 เปิดโหมดจอดำ (ประหยัดแบต OLED)</span>
+        <span class="text-xs text-zinc-400">ปิดแสงหน้าจอให้ดำสนิท ลดความร้อนขณะวางในรถ</span>
+      </button>
+
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- 4. โหมดจอดำสนิท (BLACKOUT OVERLAY สำหรับ iPhone)                        -->
+  <!-- ===================================================================== -->
+  <div id="blackout-overlay" class="hidden fixed inset-0 z-[9990] bg-black flex flex-col items-center justify-center p-6 select-none cursor-pointer">
+    <div class="flex flex-col items-center gap-4 opacity-40">
+      <div id="blackout-dot" class="w-3 h-3 rounded-full bg-emerald-500 animate-pulse-soft"></div>
+      <div class="text-xs text-zinc-500 text-center leading-relaxed">
+        กำลังส่งพิกัด GPS ไปยัง iPad<br />
+        <span class="text-[11px] text-zinc-600">แตะหน้าจอ 2 ครั้งติดกันเพื่อออกจากโหมดจอดำ</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- JAVASCRIPT LOGIC                                                       -->
+  <!-- ===================================================================== -->
+  <script>
+    // =========================================================================
+    // STATE MANAGEMENT
+    // =========================================================================
+    const state = {
+      role: 'select', // 'select' | 'ipad' | 'iphone'
+      roomCode: '',
+      peer: null,
+      conn: null,
+      isConnected: false,
+      ipadView: 'split', // 'split' | 'map' | 'search' | 'connect'
+      mapTheme: 'dark',  // 'dark' | 'light'
+      autoCenter: true,
+      voiceEnabled: true,
+      isDemoMode: false,
+      demoTimer: null,
+      demoIdx: 0,
+      gps: {
+        lat: 13.7463, // ค่าเริ่มต้น: สยามพารากอน กรุงเทพฯ
+        lng: 100.5347,
+        speed: 0,
+        heading: 0,
+        accuracy: 0,
+      },
+      trip: {
+        distanceKm: 0,
+        startTime: null,
+        lastLat: null,
+        lastLng: null,
+      },
+      nav: {
+        active: false,
+        destName: '',
+        routeLayer: null,
+        destMarker: null,
+        steps: [],
+        currentStepIdx: 0,
+        totalDist: 0,
+        totalDuration: 0,
+      },
+      sender: {
+        watchId: null,
+        packetsSent: 0,
+        wakeLock: null,
+      }
+    };
+
+    // Leaflet Objects
+    let map = null;
+    let tileLayerDark = null;
+    let tileLayerLight = null;
+    let carMarker = null;
+
+    // =========================================================================
+    // INITIALIZATION & URL PARAMS
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      startClock();
+      setupBlackoutDoubleTap();
+
+      // ตรวจสอบ URL Parameter (เช่น ?role=sender&room=1234 จากการสแกน QR Code)
+      const params = new URLSearchParams(window.location.search);
+      const roleParam = params.get('role');
+      const roomParam = params.get('room');
+
+      if (roleParam === 'sender') {
+        enterIphoneMode();
+        if (roomParam && /^\d{4}$/.test(roomParam)) {
+          document.getElementById('iphone-room-input').value = roomParam;
+          // เชื่อมต่ออัตโนมัติเล็กน้อยหลังโหลดหน้า
+          setTimeout(() => connectToIpad(), 600);
+        }
+      }
+    });
+
+    // =========================================================================
+    // UTILITY FUNCTIONS (Toast, Clock, Distance, Speech)
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const colors = {
+        info: 'bg-zinc-800/95 border-zinc-700 text-white',
+        success: 'bg-emerald-900/95 border-emerald-500/50 text-emerald-100',
+        error: 'bg-red-900/95 border-red-500/50 text-red-100',
+        warn: 'bg-amber-900/95 border-amber-500/50 text-amber-100',
+      };
+      toast.className = `px-4 py-3 rounded-2xl border backdrop-blur-md shadow-2xl text-sm font-medium transition-all duration-300 transform translate-y-[-10px] opacity-0 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-[-10px]', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-[-10px]');
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    function startClock() {
+      const update = () => {
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const clockEl = document.getElementById('ipad-clock');
+        if (clockEl) clockEl.textContent = `${hh}:${mm}`;
+
+        // อัปเดตเวลาทริป
+        if (state.trip.startTime) {
+          const diffSec = Math.floor((Date.now() - state.trip.startTime) / 1000);
+          const mins = String(Math.floor(diffSec / 60)).padStart(2, '0');
+          const secs = String(diffSec % 60).padStart(2, '0');
+          const tripTimeEl = document.getElementById('dash-trip-time');
+          if (tripTimeEl) tripTimeEl.textContent = `${mins}:${secs}`;
+        }
+      };
+      update();
+      setInterval(update, 1000);
+    }
+
+    // คำนวณระยะทาง Haversine (กม.)
+    function calcDistanceKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    // คำนวณทิศทาง Bearing (องศา 0-360)
+    function calcBearing(lat1, lon1, lat2, lon2) {
+      const toRad = d => d * Math.PI / 180;
+      const toDeg = r => r * 180 / Math.PI;
+      const y = Math.sin(toRad(lon2 - lon1)) * Math.cos(toRad(lat2));
+      const x = Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+                Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lon2 - lon1));
+      return (toDeg(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    // แปลงองศาเป็นทิศ (N, NE, E, ...)
+    function headingToCompass(deg) {
+      const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      const idx = Math.round(((deg % 360) / 45)) % 8;
+      return `${dirs[idx]} ${Math.round(deg)}°`;
+    }
+
+    // อ่านเสียงนำทางภาษาไทยด้วย Web Speech API
+    function speakThai(text) {
+      if (!state.voiceEnabled || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'th-TH';
+        utter.rate = 1.05;
+        window.speechSynthesis.speak(utter);
+      } catch (e) {
+        console.warn('Speech error:', e);
+      }
+    }
+
+    // =========================================================================
+    // NAVIGATION BETWEEN SCREENS
+    // =========================================================================
+    function hideAllScreens() {
+      document.getElementById('screen-select').classList.add('hidden');
+      document.getElementById('screen-ipad').classList.add('hidden');
+      document.getElementById('screen-iphone').classList.add('hidden');
+    }
+
+    function backToSelect() {
+      cleanupConnections();
+      state.role = 'select';
+      hideAllScreens();
+      document.getElementById('screen-select').classList.remove('hidden');
+    }
+
+    function cleanupConnections() {
+      if (state.isDemoMode) toggleDemoMode();
+      if (state.sender.watchId !== null) {
+        navigator.geolocation.clearWatch(state.sender.watchId);
+        state.sender.watchId = null;
+      }
+      if (state.sender.wakeLock) {
+        try { state.sender.wakeLock.release(); } catch (e) {}
+        state.sender.wakeLock = null;
+      }
+      if (state.conn) {
+        try { state.conn.close(); } catch (e) {}
+        state.conn = null;
+      }
+      if (state.peer) {
+        try { state.peer.destroy(); } catch (e) {}
+        state.peer = null;
+      }
+      state.isConnected = false;
+    }
+
+    // =========================================================================
+    // IPAD MODE (CARPLAY DASHBOARD)
+    // =========================================================================
+    function enterIpadMode() {
+      state.role = 'ipad';
+      hideAllScreens();
+      document.getElementById('screen-ipad').classList.remove('hidden');
+
+      initMap();
+      initIpadPeer();
+      setIpadView('split');
+    }
+
+    function initMap() {
+      if (map) {
+        setTimeout(() => map.invalidateSize(), 150);
+        return;
+      }
+
+      map = L.map('map', {
+        center: [state.gps.lat, state.gps.lng],
+        zoom: 16,
+        zoomControl: false,
+      });
+
+      // แผนที่โหมดมืด CartoDB Dark Matter (ค่าเริ่มต้น)
+      tileLayerDark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        maxZoom: 19,
+      }).addTo(map);
+
+      // แผนที่โหมดสว่าง OpenStreetMap
+      tileLayerLight = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap',
+        maxZoom: 19,
+      });
+
+      // สร้างหมุดลูกศรรถ SVG
+      const carIcon = L.divIcon({
+        className: 'car-marker-icon',
+        html: `
+          <div id="car-arrow" class="car-arrow-wrapper w-12 h-12">
+            <svg width="44" height="44" viewBox="0 0 48 48" fill="none">
+              <circle cx="24" cy="24" r="20" fill="#0a84ff" fill-opacity="0.22"/>
+              <path d="M24 6L36 38L24 31L12 38L24 6Z" fill="#0a84ff" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>
+            </svg>
+          </div>
+        `,
+        iconSize: [48, 48],
+        iconAnchor: [24, 24],
+      });
+
+      carMarker = L.marker([state.gps.lat, state.gps.lng], { icon: carIcon }).addTo(map);
+
+      // หากผู้ใช้ลากแผนที่เอง ให้ปิด Auto-Center ชั่วคราว
+      map.on('dragstart', () => {
+        if (state.autoCenter) {
+          state.autoCenter = false;
+          updateAutoCenterBtn();
+        }
+      });
+    }
+
+    function setIpadView(view) {
+      state.ipadView = view;
+      const dashPanel = document.getElementById('ipad-dashboard-panel');
+      const searchPanel = document.getElementById('ipad-search-panel');
+      const connectPanel = document.getElementById('ipad-connect-panel');
+
+      searchPanel.classList.add('hidden');
+      connectPanel.classList.add('hidden');
+
+      if (view === 'split') {
+        dashPanel.classList.remove('hidden');
+      } else if (view === 'map') {
+        dashPanel.classList.add('hidden');
+      } else if (view === 'search') {
+        searchPanel.classList.remove('hidden');
+        setTimeout(() => document.getElementById('search-input').focus(), 100);
+      } else if (view === 'connect') {
+        connectPanel.classList.remove('hidden');
+      }
+
+      // อัปเดตสีปุ่มบน Dock
+      ['split', 'map', 'search', 'connect'].forEach(v => {
+        const btn = document.getElementById(`dock-btn-${v}`);
+        if (v === view) {
+          btn.classList.remove('bg-zinc-800/80', 'text-zinc-400');
+          btn.classList.add('bg-blue-600', 'text-white', 'shadow-lg', 'shadow-blue-600/30');
+        } else {
+          btn.classList.add('bg-zinc-800/80', 'text-zinc-400');
+          btn.classList.remove('bg-blue-600', 'text-white', 'shadow-lg', 'shadow-blue-600/30');
+        }
+      });
+
+      if (map) setTimeout(() => map.invalidateSize(), 200);
+    }
+
+    // ควบคุมแผนที่
+    function mapZoomIn() { if (map) map.zoomIn(); }
+    function mapZoomOut() { if (map) map.zoomOut(); }
+
+    function toggleAutoCenter() {
+      state.autoCenter = !state.autoCenter;
+      updateAutoCenterBtn();
+      if (state.autoCenter && map) {
+        map.panTo([state.gps.lat, state.gps.lng], { animate: true });
+      }
+    }
+
+    function updateAutoCenterBtn() {
+      const btn = document.getElementById('btn-autocenter');
+      if (state.autoCenter) {
+        btn.className = 'w-12 h-12 rounded-2xl bg-blue-600 text-white active:scale-95 flex items-center justify-center shadow-lg shadow-blue-600/30';
+      } else {
+        btn.className = 'w-12 h-12 rounded-2xl glass-panel text-zinc-400 active:scale-95 flex items-center justify-center shadow-lg';
+      }
+    }
+
+    function toggleMapTheme() {
+      if (!map) return;
+      if (state.mapTheme === 'dark') {
+        map.removeLayer(tileLayerDark);
+        tileLayerLight.addTo(map);
+        state.mapTheme = 'light';
+        showToast('เปลี่ยนเป็นแผนที่โหมดสว่าง (OSM)');
+      } else {
+        map.removeLayer(tileLayerLight);
+        tileLayerDark.addTo(map);
+        state.mapTheme = 'dark';
+        showToast('เปลี่ยนเป็นแผนที่โหมดมืด');
+      }
+    }
+
+    function toggleVoice() {
+      state.voiceEnabled = !state.voiceEnabled;
+      const btn = document.getElementById('btn-voice');
+      if (state.voiceEnabled) {
+        btn.classList.remove('text-zinc-500');
+        btn.classList.add('text-emerald-400');
+        showToast('เปิดเสียงนำทางภาษาไทย');
+      } else {
+        btn.classList.add('text-zinc-500');
+        btn.classList.remove('text-emerald-400');
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        showToast('ปิดเสียงนำทางแล้ว');
+      }
+    }
+
+    // =========================================================================
+    // PEERJS (IPAD RECEIVER)
+    // =========================================================================
+    function generateRoomCode() {
+      return String(Math.floor(1000 + Math.random() * 9000));
+    }
+
+    function initIpadPeer() {
+      if (state.peer) {
+        try { state.peer.destroy(); } catch (e) {}
+      }
+
+      state.roomCode = generateRoomCode();
+      const peerId = `carplay-th-${state.roomCode}`;
+
+      document.getElementById('ipad-room-code').textContent = state.roomCode;
+      document.getElementById('ipad-peer-status').textContent = 'กำลังเชื่อมต่อเซิร์ฟเวอร์ PeerJS...';
+      renderQRCode(state.roomCode);
+
+      try {
+        state.peer = new Peer(peerId, { debug: 1 });
+
+        state.peer.on('open', () => {
+          document.getElementById('ipad-peer-status').textContent = '✅ พร้อมรับสัญญาณ GPS จาก iPhone แล้ว';
+          updateIpadStatus('waiting');
+        });
+
+        state.peer.on('connection', (conn) => {
+          if (state.conn) {
+            try { state.conn.close(); } catch (e) {}
+          }
+          state.conn = conn;
+
+          conn.on('open', () => {
+            state.isConnected = true;
+            if (state.isDemoMode) toggleDemoMode(); // หยุด Demo อัตโนมัติเมื่อ iPhone เชื่อมต่อ
+            updateIpadStatus('connected');
+            document.getElementById('ipad-peer-status').textContent = '🟢 เชื่อมต่อกับ iPhone สำเร็จ!';
+            showToast('เชื่อมต่อ GPS จาก iPhone สำเร็จ!', 'success');
+            if (state.ipadView === 'connect') setIpadView('split');
+          });
+
+          conn.on('data', (data) => {
+            if (data && typeof data.lat === 'number' && typeof data.lng === 'number') {
+              handleIncomingGPS(data);
+            }
+          });
+
+          conn.on('close', () => {
+            state.isConnected = false;
+            updateIpadStatus('waiting');
+            document.getElementById('ipad-peer-status').textContent = '🔴 iPhone ตัดการเชื่อมต่อแล้ว';
+            showToast('สัญญาณจาก iPhone หลุด', 'warn');
+          });
+        });
+
+        state.peer.on('error', (err) => {
+          console.error('PeerJS error:', err);
+          if (err.type === 'unavailable-id') {
+            regenerateRoom();
+          } else {
+            document.getElementById('ipad-peer-status').textContent = '⚠️ เกิดข้อผิดพลาดในการเชื่อมต่อ';
+          }
+        });
+      } catch (e) {
+        showToast('ไม่สามารถเริ่มระบบ PeerJS ได้', 'error');
+      }
+    }
+
+    function regenerateRoom() {
+      initIpadPeer();
+      showToast('สุ่มรหัสห้องใหม่แล้ว');
+    }
+
+    function getConnectUrl(roomCode) {
+      const base = window.location.origin + window.location.pathname;
+      return `${base}?role=sender&room=${roomCode}`;
+    }
+
+    function renderQRCode(roomCode) {
+      const container = document.getElementById('ipad-qrcode');
+      container.innerHTML = '';
+      try {
+        new QRCode(container, {
+          text: getConnectUrl(roomCode),
+          width: 180,
+          height: 180,
+          colorDark: '#000000',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.M,
+        });
+      } catch (e) {
+        container.textContent = 'QR Error';
+      }
+    }
+
+    function copyConnectLink() {
+      const url = getConnectUrl(state.roomCode);
+      const tempInput = document.createElement('input');
+      tempInput.value = url;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      try {
+        document.execCommand('copy');
+        showToast('คัดลอกลิงก์เชื่อมต่อแล้ว!', 'success');
+      } catch (e) {
+        showToast('ไม่สามารถคัดลอกลิงก์ได้', 'error');
+      }
+      document.body.removeChild(tempInput);
+    }
+
+    function updateIpadStatus(status) {
+      const dot = document.getElementById('ipad-status-dot');
+      const text = document.getElementById('ipad-status-text');
+      if (status === 'connected') {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse-soft';
+        text.textContent = 'GPS สด';
+      } else if (status === 'demo') {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse-soft';
+        text.textContent = 'Demo';
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-red-500';
+        text.textContent = 'รอเชื่อม';
+      }
+    }
+
+    // =========================================================================
+    // HANDLE GPS UPDATE ON IPAD
+    // =========================================================================
+    function handleIncomingGPS(data) {
+      const prevLat = state.trip.lastLat;
+      const prevLng = state.trip.lastLng;
+
+      // คำนวณระยะทางทริปสะสม
+      if (prevLat !== null && prevLng !== null) {
+        const dKm = calcDistanceKm(prevLat, prevLng, data.lat, data.lng);
+        if (dKm > 0.003 && dKm < 1.0) { // กรองสัญญาณกระโดด
+          state.trip.distanceKm += dKm;
+          document.getElementById('dash-trip-km').textContent = state.trip.distanceKm.toFixed(1);
+        }
+      }
+      if (!state.trip.startTime) state.trip.startTime = Date.now();
+      state.trip.lastLat = data.lat;
+      state.trip.lastLng = data.lng;
+
+      // อัปเดต State
+      state.gps.lat = data.lat;
+      state.gps.lng = data.lng;
+      state.gps.speed = Math.max(0, Math.round(data.speed || 0));
+      if (typeof data.heading === 'number' && !isNaN(data.heading)) {
+        state.gps.heading = data.heading;
+      }
+
+      // อัปเดต UI ความเร็ว & เข็มทิศ
+      document.getElementById('dash-speed').textContent = state.gps.speed;
+      document.getElementById('dash-compass-arrow').style.transform = `rotate(${state.gps.heading}deg)`;
+      document.getElementById('dash-heading-text').textContent = headingToCompass(state.gps.heading);
+
+      // อัปเดตตำแหน่งและทิศทางหมุดรถบนแผนที่
+      if (carMarker) {
+        carMarker.setLatLng([state.gps.lat, state.gps.lng]);
+        const arrowEl = document.getElementById('car-arrow');
+        if (arrowEl) arrowEl.style.transform = `rotate(${state.gps.heading}deg)`;
+      }
+      if (state.autoCenter && map) {
+        map.panTo([state.gps.lat, state.gps.lng], { animate: true, duration: 0.4 });
+      }
+
+      // อัปเดตการนำทางถ้าเปิดอยู่
+      if (state.nav.active) {
+        updateNavigationProgress();
+      }
+    }
+
+    // =========================================================================
+    // SEARCH (NOMINATIM) & ROUTING (OSRM)
+    // =========================================================================
+    function quickSearch(query) {
+      document.getElementById('search-input').value = query;
+      performSearch(query);
+    }
+
+    function handleSearchSubmit(e) {
+      e.preventDefault();
+      const q = document.getElementById('search-input').value.trim();
+      if (q) performSearch(q);
+    }
+
+    async function performSearch(query) {
+      const resultsEl = document.getElementById('search-results');
+      resultsEl.innerHTML = '<div class="text-sm text-zinc-400 text-center py-6">กำลังค้นหาสถานที่...</div>';
+
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=th&limit=5`;
+        const res = await fetch(url, { headers: { 'Accept-Language': 'th' } });
+        const data = await res.json();
+
+        if (!data || data.length === 0) {
+          resultsEl.innerHTML = '<div class="text-sm text-zinc-400 text-center py-6">ไม่พบสถานที่นี้ ลองใช้คำค้นอื่นครับ</div>';
+          return;
+        }
+
+        resultsEl.innerHTML = '';
+        data.forEach(place => {
+          const btn = document.createElement('button');
+          btn.className = 'w-full text-left p-4 rounded-2xl bg-carplay-card hover:bg-zinc-800 border border-carplay-border flex items-center justify-between gap-3 transition-colors';
+          const shortName = place.display_name.split(',')[0];
+          btn.innerHTML = `
+            <div class="min-w-0">
+              <div class="font-bold text-white truncate">${shortName}</div>
+              <div class="text-xs text-zinc-400 truncate mt-0.5">${place.display_name}</div>
+            </div>
+            <span class="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0">นำทาง</span>
+          `;
+          btn.onclick = () => startNavigation(parseFloat(place.lat), parseFloat(place.lon), shortName);
+          resultsEl.appendChild(btn);
+        });
+      } catch (err) {
+        console.error(err);
+        resultsEl.innerHTML = '<div class="text-sm text-red-400 text-center py-6">เกิดข้อผิดพลาดในการค้นหา โปรดลองอีกครั้ง</div>';
+      }
+    }
+
+    async function startNavigation(destLat, destLng, destName) {
+      showToast(`กำลังคำนวณเส้นทางไป ${destName}...`);
+      setIpadView('split');
+
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${state.gps.lng},${state.gps.lat};${destLng},${destLat}?overview=full&geometries=geojson&steps=true`;
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (!data.routes || data.routes.length === 0) {
+          showToast('ไม่พบเส้นทางรถยนต์ไปยังจุดหมายนี้', 'error');
+          return;
+        }
+
+        const route = data.routes[0];
+        const coords = route.geometry.coordinates.map(c => [c[1], c[0]]);
+        const steps = route.legs[0].steps || [];
+
+        // ลบเส้นทางเก่า
+        if (state.nav.routeLayer) map.removeLayer(state.nav.routeLayer);
+        if (state.nav.destMarker) map.removeLayer(state.nav.destMarker);
+
+        // วาดเส้นนำทางสีฟ้าสด
+        state.nav.routeLayer = L.polyline(coords, {
+          color: '#0a84ff',
+          weight: 7,
+          opacity: 0.9,
+          lineJoin: 'round',
+        }).addTo(map);
+
+        // หมุดจุดหมาย
+        state.nav.destMarker = L.circleMarker([destLat, destLng], {
+          radius: 9,
+          fillColor: '#ff453a',
+          color: '#ffffff',
+          weight: 3,
+          fillOpacity: 1,
+        }).addTo(map);
+
+        // ซูมให้เห็นเส้นทางคร่าวๆ
+        map.fitBounds(state.nav.routeLayer.getBounds(), { padding: [50, 50] });
+        state.autoCenter = false;
+        updateAutoCenterBtn();
+
+        state.nav.active = true;
+        state.nav.destName = destName;
+        state.nav.steps = steps;
+        state.nav.currentStepIdx = 0;
+        state.nav.totalDist = route.distance;
+        state.nav.totalDuration = route.duration;
+
+        // แสดงการ์ดนำทาง
+        document.getElementById('dash-nav-card').classList.remove('hidden');
+        document.getElementById('nav-banner').classList.remove('hidden');
+        document.getElementById('dash-nav-dest').textContent = destName;
+        document.getElementById('dash-nav-dist').textContent = `${(route.distance / 1000).toFixed(1)} กม.`;
+        document.getElementById('dash-nav-eta').textContent = `${Math.max(1, Math.round(route.duration / 60))} นาที`;
+
+        updateStepBanner(0);
+        const firstText = translateStepToThai(steps[0]);
+        speakThai(`เริ่มนำทางไปยัง ${destName} ${firstText.text}`);
+      } catch (err) {
+        console.error(err);
+        showToast('ไม่สามารถคำนวณเส้นทางได้ในขณะนี้', 'error');
+      }
+    }
+
+    function translateStepToThai(step) {
+      if (!step || !step.maneuver) return { icon: '↑', text: 'ตรงไปตามเส้นทาง' };
+      const type = step.maneuver.type;
+      const mod = step.maneuver.modifier || '';
+      const road = step.name ? `เข้าสู่ ${step.name}` : '';
+
+      if (type === 'arrive') return { icon: '🏁', text: 'ถึงจุดหมายปลายทางแล้ว' };
+      if (type === 'depart') return { icon: '↑', text: `ออกเดินทาง ${road}` };
+      if (mod.includes('left')) return { icon: '↰', text: `เลี้ยวซ้าย ${road}` };
+      if (mod.includes('right')) return { icon: '↱', text: `เลี้ยวขวา ${road}` };
+      if (mod.includes('uturn')) return { icon: '↺', text: `กลับรถ ${road}` };
+      return { icon: '↑', text: `ตรงไป ${road}` };
+    }
+
+    function updateStepBanner(idx) {
+      const step = state.nav.steps[idx];
+      if (!step) return;
+      const info = translateStepToThai(step);
+      const distM = Math.round(step.distance || 0);
+      const distStr = distM >= 1000 ? `อีก ${(distM / 1000).toFixed(1)} กม.` : `อีก ${distM} ม.`;
+
+      document.getElementById('nav-banner-icon').textContent = info.icon;
+      document.getElementById('nav-banner-dist').textContent = distStr;
+      document.getElementById('nav-banner-text').textContent = info.text;
+    }
+
+    function updateNavigationProgress() {
+      const steps = state.nav.steps;
+      const nextIdx = state.nav.currentStepIdx + 1;
+      if (nextIdx >= steps.length) return;
+
+      const nextLoc = steps[nextIdx].maneuver.location; // [lng, lat]
+      const distToNextKm = calcDistanceKm(state.gps.lat, state.gps.lng, nextLoc[1], nextLoc[0]);
+
+      if (distToNextKm < 0.04) { // ใกล้ถึงจุดเลี้ยวถัดไปในระยะ 40 เมตร
+        state.nav.currentStepIdx = nextIdx;
+        updateStepBanner(nextIdx);
+        const info = translateStepToThai(steps[nextIdx]);
+        speakThai(info.text);
+      }
+    }
+
+    function cancelNavigation() {
+      state.nav.active = false;
+      if (state.nav.routeLayer) map.removeLayer(state.nav.routeLayer);
+      if (state.nav.destMarker) map.removeLayer(state.nav.destMarker);
+      document.getElementById('dash-nav-card').classList.add('hidden');
+      document.getElementById('nav-banner').classList.add('hidden');
+      showToast('ยกเลิกการนำทางแล้ว');
+    }
+
+    // =========================================================================
+    // DEMO MODE (จำลองการขับขี่ในกรุงเทพฯ)
+    // =========================================================================
+    const DEMO_PATH = [
+      [13.7463, 100.5347], // สยามพารากอน
+      [13.7458, 100.5372], // วัดปทุมฯ
+      [13.7448, 100.5403], // แยกราชประสงค์
+      [13.7441, 100.5441], // ชิดลม
+      [13.7431, 100.5488], // เพลินจิต
+      [13.7408, 100.5553], // นานา
+      [13.7376, 100.5604], // แยกอโศก
+      [13.7305, 100.5695], // พร้อมพงษ์
+    ];
+
+    function toggleDemoMode() {
+      state.isDemoMode = !state.isDemoMode;
+      const badge = document.getElementById('demo-badge');
+      const btnText = document.getElementById('btn-demo-text');
+
+      if (state.isDemoMode) {
+        badge.classList.remove('hidden');
+        btnText.textContent = 'หยุดทดสอบ (Demo)';
+        updateIpadStatus('demo');
+        state.autoCenter = true;
+        updateAutoCenterBtn();
+        state.demoIdx = 0;
+
+        let stepProgress = 0;
+        const stepsPerSegment = 16;
+
+        state.demoTimer = setInterval(() => {
+          const p1 = DEMO_PATH[state.demoIdx];
+          const p2 = DEMO_PATH[(state.demoIdx + 1) % DEMO_PATH.length];
+          const t = stepProgress / stepsPerSegment;
+
+          const lat = p1[0] + (p2[0] - p1[0]) * t;
+          const lng = p1[1] + (p2[1] - p1[1]) * t;
+          const heading = calcBearing(p1[0], p1[1], p2[0], p2[1]);
+          const speed = 42 + Math.round(Math.sin(Date.now() / 1500) * 12);
+
+          handleIncomingGPS({ lat, lng, speed, heading, accuracy: 5, timestamp: Date.now() });
+
+          stepProgress++;
+          if (stepProgress >= stepsPerSegment) {
+            stepProgress = 0;
+            state.demoIdx = (state.demoIdx + 1) % (DEMO_PATH.length - 1);
+          }
+        }, 500);
+
+        showToast('เริ่มโหมดจำลองการขับขี่ในกรุงเทพฯ', 'info');
+      } else {
+        clearInterval(state.demoTimer);
+        state.demoTimer = null;
+        badge.classList.add('hidden');
+        btnText.textContent = 'ทดสอบขับขี่ (Demo)';
+        updateIpadStatus(state.isConnected ? 'connected' : 'waiting');
+      }
+    }
+
+    // =========================================================================
+    // IPHONE MODE (GPS SENDER + WAKE LOCK + BLACKOUT MODE)
+    // =========================================================================
+    function enterIphoneMode() {
+      state.role = 'iphone';
+      hideAllScreens();
+      document.getElementById('screen-iphone').classList.remove('hidden');
+
+      // แจ้งเตือนหากไม่ใช่ HTTPS
+      if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') {
+        document.getElementById('https-warning').classList.remove('hidden');
+      }
+
+      requestWakeLock();
+      startWatchingGPS();
+    }
+
+    async function requestWakeLock() {
+      const statusEl = document.getElementById('wakelock-status');
+      if (!('wakeLock' in navigator)) {
+        statusEl.textContent = 'ไม่รองรับบนเบราว์เซอร์นี้';
+        return;
+      }
+      try {
+        state.sender.wakeLock = await navigator.wakeLock.request('screen');
+        statusEl.textContent = '🟢 ทำงานอยู่ (จอไม่ดับ)';
+        statusEl.className = 'font-semibold text-emerald-400';
+
+        state.sender.wakeLock.addEventListener('release', () => {
+          statusEl.textContent = 'หยุดชั่วคราว';
+          statusEl.className = 'font-semibold text-amber-400';
+        });
+      } catch (err) {
+        statusEl.textContent = 'ไม่สามารถเปิดได้';
+      }
+    }
+
+    // ขอ Wake Lock ใหม่เมื่อสลับกลับมาที่แท็บ
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.role === 'iphone') {
+        requestWakeLock();
+      }
+    });
+
+    function startWatchingGPS() {
+      if (!('geolocation' in navigator)) {
+        showToast('อุปกรณ์นี้ไม่รองรับ GPS', 'error');
+        return;
+      }
+
+      if (state.sender.watchId !== null) {
+        navigator.geolocation.clearWatch(state.sender.watchId);
+      }
+
+      state.sender.watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const { latitude, longitude, speed, heading, accuracy } = pos.coords;
+          const speedKmh = speed !== null && speed >= 0 ? Math.round(speed * 3.6) : 0;
+
+          document.getElementById('sender-speed').textContent = speedKmh;
+          document.getElementById('sender-acc').textContent = Math.round(accuracy || 0);
+          document.getElementById('sender-coords').textContent = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+
+          // ส่งข้อมูลไป iPad หากเชื่อมต่ออยู่
+          if (state.conn && state.conn.open) {
+            const payload = {
+              lat: latitude,
+              lng: longitude,
+              speed: speedKmh,
+              heading: heading !== null && !isNaN(heading) ? heading : 0,
+              accuracy: accuracy || 0,
+              timestamp: Date.now(),
+            };
+            try {
+              state.conn.send(payload);
+              state.sender.packetsSent++;
+              document.getElementById('sender-packets').textContent = state.sender.packetsSent;
+            } catch (e) {
+              console.warn('Send error:', e);
+            }
+          }
+        },
+        (err) => {
+          let msg = 'ไม่สามารถดึงพิกัด GPS ได้';
+          if (err.code === 1) msg = 'กรุณาอนุญาตสิทธิ์เข้าถึงตำแหน่ง (Location) ใน Safari';
+          else if (err.code === 2) msg = 'ไม่พบสัญญาณดาวเทียม GPS';
+          document.getElementById('sender-coords').textContent = msg;
+          showToast(msg, 'error');
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 1000,
+          timeout: 10000,
+        }
+      );
+    }
+
+    function connectToIpad() {
+      const code = document.getElementById('iphone-room-input').value.trim();
+      if (!/^\d{4}$/.test(code)) {
+        showToast('กรุณากรอกรหัสห้องตัวเลข 4 หลักจากหน้าจอ iPad', 'warn');
+        return;
+      }
+
+      const targetPeerId = `carplay-th-${code}`;
+      const badge = document.getElementById('iphone-conn-badge');
+      const btn = document.getElementById('iphone-connect-btn');
+
+      badge.textContent = 'กำลังเชื่อมต่อ...';
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-400';
+      btn.disabled = true;
+
+      if (state.peer) {
+        try { state.peer.destroy(); } catch (e) {}
+      }
+
+      try {
+        state.peer = new Peer({ debug: 1 });
+
+        state.peer.on('open', () => {
+          const conn = state.peer.connect(targetPeerId, { reliable: true });
+          state.conn = conn;
+
+          conn.on('open', () => {
+            state.isConnected = true;
+            badge.textContent = '🟢 เชื่อมต่อแล้ว';
+            badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-400';
+            btn.disabled = false;
+            document.getElementById('iphone-reconnect-btn').classList.remove('hidden');
+            showToast('เชื่อมต่อกับ iPad สำเร็จ! กำลังส่งพิกัด GPS', 'success');
+          });
+
+          conn.on('close', () => {
+            state.isConnected = false;
+            badge.textContent = '🔴 หลุดการเชื่อมต่อ';
+            badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-500/20 text-red-400';
+            btn.disabled = false;
+            showToast('การเชื่อมต่อกับ iPad หลุด กด Reconnect ได้เลย', 'warn');
+          });
+
+          conn.on('error', () => {
+            badge.textContent = 'เชื่อมต่อไม่สำเร็จ';
+            btn.disabled = false;
+          });
+        });
+
+        state.peer.on('error', (err) => {
+          console.error('Sender Peer error:', err);
+          badge.textContent = 'ไม่พบห้องนี้';
+          badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-500/20 text-red-400';
+          btn.disabled = false;
+          showToast('ไม่พบรหัสห้องนี้บน iPad กรุณาตรวจสอบรหัส 4 หลัก', 'error');
+        });
+      } catch (e) {
+        btn.disabled = false;
+        showToast('เกิดข้อผิดพลาดในการเชื่อมต่อ', 'error');
+      }
+    }
+
+    // โหมดจอดำสนิทประหยัดแบต OLED (แตะ 2 ครั้งเพื่อออก)
+    function enterBlackoutMode() {
+      document.getElementById('blackout-overlay').classList.remove('hidden');
+      requestWakeLock();
+    }
+
+    function setupBlackoutDoubleTap() {
+      const overlay = document.getElementById('blackout-overlay');
+      let lastTap = 0;
+      overlay.addEventListener('click', () => {
+        const now = Date.now();
+        if (now - lastTap < 400) {
+          overlay.classList.add('hidden');
+          lastTap = 0;
+        } else {
+          lastTap = now;
+        }
+      });
+    }
+  </script>
+</body>
+</html>
